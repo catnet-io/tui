@@ -114,8 +114,8 @@ hr {
   gap: 0.4rem;
 }
 
-.brand-prompt {
-  color: var(--accent-dim);
+.brand-mark {
+  border-radius: 6px;
 }
 
 .site-nav {

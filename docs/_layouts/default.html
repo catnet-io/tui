@@ -7,6 +7,7 @@
   <meta name="description" content="{{ page.description | default: site.description }}">
   
   <!-- Favicon / Meta -->
+  <link rel="icon" type="image/png" href="{{ '/assets/images/favicon.png' | relative_url }}">
   <meta name="theme-color" content="#0b0c10">
 
   <!-- Local CSS -->
@@ -18,7 +19,7 @@
   <header class="site-header">
     <div class="container header-container">
       <a href="{{ '/' | relative_url }}" class="brand-logo">
-        <span class="brand-prompt">&gt;_</span> catnet-tui
+        <img src="{{ '/assets/images/logo.png' | relative_url }}" alt="" width="32" height="32" class="brand-mark"> catnet-tui
       </a>
       <nav class="site-nav">
         <a href="https://github.com/catnet-io/tui" target="_blank" rel="noopener" class="nav-link">

@@ -9,7 +9,7 @@
 
 catnet-tui is the terminal user interface for the CatNet ecosystem.
 
-It focuses on keyboard-first workflows, live execution visibility, result navigation, filtering, and export operations, powered by catnet-core.
+It focuses on keyboard-first workflows, live execution visibility, result navigation, filtering, and export operations, powered by [`catnet-io/engine`](https://github.com/catnet-io/engine).
 
 ## Example
 
@@ -19,21 +19,21 @@ It focuses on keyboard-first workflows, live execution visibility, result naviga
 - Deliver a rich terminal workflow for operators.
 - Make scan runs observable and easy to navigate.
 - Keep interface logic separate from scan domain logic.
-- Reuse core contracts without reimplementing them.
+- Reuse engine contracts without reimplementing them.
 
-## Planned views
-- Welcome
-- Target input
-- Running jobs
-- Hosts table
-- Network topology map (ASCII/Lipgloss tree via engine/pkg/topology)
-- Host details
-- Export dialog
-- History
+## Available now
+- Target input with automatic network detection, CIDR notation, and IP ranges
+- Live scan progress, with cancellation
+- Hosts table with text filter
+- Network topology map
+- JSON export
+
+## Planned
+- Host details view
+- Scan history
 
 ## Status
-Bootstrap phase. UX flows and component boundaries are under active design.
-
+Alpha. The main scan workflow works, but the interface may still change between releases.
 
 ## Development & Security (DevSecOps)
 - **Branching Policy**: `develop` is the main collaboration branch; `main` only accepts signed, automated PRs from `develop` created by `github-actions[bot]`.
