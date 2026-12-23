@@ -1,61 +1,57 @@
-# demo/demo.tape
+# Records demo/demo.gif, used in README.md, with VHS
+# (https://github.com/charmbracelet/vhs).
 #
-# VHS script (https://github.com/charmbracelet/vhs) to record the
-# catnet-tui demonstration GIF used in README.md.
+# Never record on a real network: the image would publish its addresses.
+# Record on the virtual lab of the website repository, on Linux, as root.
+# Needs vhs, ttyd, ffmpeg, iproute2 and ping.
 #
-# How to generate:
-#   1. go install github.com/charmbracelet/vhs@latest   (requires ttyd + ffmpeg in PATH)
-#   2. go build -o demo/catnet-tui ./cmd/catnet-tui
-#   3. vhs demo/demo.tape
-#   4. Review demo/demo.gif and commit (do not track binary demo/catnet-tui)
+#   git clone https://github.com/catnet-io/catnet-io.github.io ../site
+#   ../site/scripts/samples/lab.sh up
+#   PATH="/folder/with/catnet-tui:$PATH" vhs demo/demo.tape
+#   ../site/scripts/samples/lab.sh down
 #
-# IMPORTANT — do not run as an automated CI step:
-# scan uses the real network (ARP/ICMP). Hosted runners (GitHub Actions)
-# lack visibility into a real LAN, so output would be empty, slow, or flaky.
-# Generate this GIF locally on your own network and re-run manually when
-# UI changes significantly. Keep .tape versioned; .gif is the artifact.
+# Use the published catnet-tui, because README.md describes that version.
+# Run it by hand, not in CI, and check demo/demo.gif before you commit it.
 
 Output demo/demo.gif
 
 Set Shell "bash"
-Set FontSize 16
+Set FontSize 18
 Set Width 1200
 Set Height 700
 Set Theme "Dracula"
 Set TypingSpeed 60ms
 Set Padding 20
 
-# --- Target input screen ---
-Type "./demo/catnet-tui"
+# Enter the lab without showing it.
+Hide
+Type "ip netns exec lab-scan bash --norc"
 Enter
-Sleep 800ms
-
-# Adjust this range to a small, known range of your local network
-# before recording — avoids exposing unnecessary real topology and keeps
-# the scan fast and predictable in the GIF.
-Type "192.168.100.1-20"
-Sleep 300ms
+Type "PS1='$ ' && clear"
 Enter
+Sleep 500ms
+Show
 
-# --- Wait for scan completion instead of fixed sleep (more robust) ---
-Wait+Screen@15s /Scan completed/
-
+Type "catnet-tui"
+Enter
 Sleep 1s
 
-# --- Navigate results table ---
-Down@250ms 3
-Sleep 500ms
-Up@250ms 3
-Sleep 500ms
-
-# --- Toggle topology map (key feature) ---
-Type "t"
-Sleep 2s
-
-# --- Toggle back to table + map ---
-Type "t"
+Type "192.168.10.0/27"
+Sleep 300ms
+Enter
+Wait+Screen@30s /Scan completed/
 Sleep 1500ms
 
-# --- Exit ---
-Type "q"
+# Move between hosts.
+Down@300ms 3
 Sleep 500ms
+Up@300ms 3
+Sleep 1s
+
+# Table only, map only, then both again.
+Type "t"
+Sleep 1500ms
+Type "t"
+Sleep 2500ms
+Type "t"
+Sleep 2s
