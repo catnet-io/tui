@@ -42,8 +42,13 @@ changelog:
       - "^test:"
       - "^chore:"
 
+release:
+  prerelease: auto
+
 brews:
   - name: catnet-tui
+    # Release candidates stay out of the package managers.
+    skip_upload: auto
     repository:
       owner: catnet-io
       name: homebrew-tap
@@ -58,6 +63,8 @@ brews:
 
 scoops:
   - name: catnet-tui
+    # Release candidates stay out of the package managers.
+    skip_upload: auto
     repository:
       owner: catnet-io
       name: scoop-bucket

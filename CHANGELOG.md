@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - CI: jobs run with the minimum token permissions, tools are pinned to exact versions, and unformatted code or a drop below the minimum test coverage fails the build.
-- Releases: a tag is refused when it is not SemVer, is not on `main`, or has no changelog section.
+- Releases: a tag is refused when it is not SemVer, is not on `main`, or has no changelog section. Release candidates are marked as pre-releases and stay out of Homebrew and Scoop.
 - CI: CodeQL analyzes the code.
 
 ### Removed
