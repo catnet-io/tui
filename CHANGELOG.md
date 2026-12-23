@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The GitHub Pages site in `docs/`. The website and user documentation moved to [catnet-io.github.io](https://catnet-io.github.io/).
 - CI: the weekly job that deleted branches by name, including those of open pull requests.
 
 ### Security
