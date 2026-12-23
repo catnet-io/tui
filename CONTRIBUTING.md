@@ -18,6 +18,10 @@ Thank you for your interest in contributing to CatNet.
 ## Scope rule
 UI repositories must not duplicate core scanning logic.
 
+## Engineering standards
+Least privilege, SemVer, tests first, clean code, and DevSecOps rules are shared by all
+repositories: see the [organization guide](https://github.com/catnet-io/.github/blob/develop/CONTRIBUTING.md#engineering-standards).
+
 ## Branching & Commit Policy (DevSecOps)
 - **Collaboration Branch**: The `develop` branch is the primary integration branch for development. All contributor pull requests must target `develop`.
 - **Main Branch Restrictions**: The `main` branch is reserved for stable releases. Pull requests targeting `main` must:
