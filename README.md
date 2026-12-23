@@ -1,10 +1,11 @@
 # catnet-tui
 
+[![Webpage](https://img.shields.io/badge/website-catnet--io.github.io%2Ftui-blue)](https://catnet-io.github.io/tui/)
 [![Release](https://img.shields.io/github/v/release/catnet-io/tui)](https://github.com/catnet-io/tui/releases)
 [![CI](https://github.com/catnet-io/tui/actions/workflows/ci.yml/badge.svg)](https://github.com/catnet-io/tui/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-**Website and documentation:** [catnet-io.github.io/tui](https://catnet-io.github.io/tui/) ([user guide](https://catnet-io.github.io/docs/tui/))
+**Official Webpage & Documentation:** [https://catnet-io.github.io/tui/](https://catnet-io.github.io/tui/)
 
 catnet-tui is the terminal user interface for the CatNet ecosystem.
 
