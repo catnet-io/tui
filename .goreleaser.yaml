@@ -47,7 +47,7 @@ release:
 
 brews:
   - name: catnet-tui
-    # Release candidates stay out of the package managers.
+    # Final versions only.
     skip_upload: auto
     repository:
       owner: catnet-io
@@ -60,10 +60,29 @@ brews:
     directory: Formula
     install: |
       bin.install "catnet-tui"
+    conflicts:
+      - catnet-tui-beta
+
+  - name: catnet-tui-beta
+    # The newest version, candidate or final. See scripts/is-newest-release.sh.
+    skip_upload: '{{ if eq .Env.IS_NEWEST_RELEASE "true" }}false{{ else }}true{{ end }}'
+    repository:
+      owner: catnet-io
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    homepage: "https://github.com/catnet-io/tui"
+    description: "Terminal UI scanner frontend for CatNet (beta channel)"
+    license: "MIT"
+    directory: Formula
+    install: |
+      bin.install "catnet-tui"
+    conflicts:
+      - catnet-tui
 
 scoops:
   - name: catnet-tui
-    # Release candidates stay out of the package managers.
+    # Final versions only.
     skip_upload: auto
     repository:
       owner: catnet-io
@@ -72,4 +91,16 @@ scoops:
       token: "{{ .Env.SCOOP_BUCKET_GITHUB_TOKEN }}"
     homepage: "https://github.com/catnet-io/tui"
     description: "Terminal UI scanner frontend for CatNet"
+    license: "MIT"
+
+  - name: catnet-tui-beta
+    # The newest version, candidate or final. See scripts/is-newest-release.sh.
+    skip_upload: '{{ if eq .Env.IS_NEWEST_RELEASE "true" }}false{{ else }}true{{ end }}'
+    repository:
+      owner: catnet-io
+      name: scoop-bucket
+      branch: main
+      token: "{{ .Env.SCOOP_BUCKET_GITHUB_TOKEN }}"
+    homepage: "https://github.com/catnet-io/tui"
+    description: "Terminal UI scanner frontend for CatNet (beta channel)"
     license: "MIT"

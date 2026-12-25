@@ -53,6 +53,9 @@ jobs:
       - name: Test release tag check
         run: ./scripts/verify-release-tag_test.sh
 
+      - name: Test newest version check
+        run: ./scripts/is-newest-release_test.sh
+
       - name: Check formatting
         run: |
           UNFORMATTED=$(gofmt -l $(git ls-files '*.go'))
