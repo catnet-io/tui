@@ -52,13 +52,17 @@ func exportCmd(dir, format string, report *results.ScanReport, incomplete bool, 
 // writeNew creates a file that did not exist, adding a number to the name when needed. Only the
 // user can read it, because it describes their network.
 func writeNew(dir, base, ext string, data []byte) (string, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
 	for n := 1; ; n++ {
 		name := base + "." + ext
 		if n > 1 {
 			name = fmt.Sprintf("%s-%d.%s", base, n, ext)
 		}
-		path := filepath.Join(dir, name)
-		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- fixed name
+		file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}
@@ -66,6 +70,6 @@ func writeNew(dir, base, ext string, data []byte) (string, error) {
 			return "", err
 		}
 		_, err = file.Write(data)
-		return path, errors.Join(err, file.Close())
+		return filepath.Join(dir, name), errors.Join(err, file.Close())
 	}
 }

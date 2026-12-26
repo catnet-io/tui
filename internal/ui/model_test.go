@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -198,7 +199,7 @@ func TestExport(t *testing.T) {
 	path := filepath.Join(m.exportDir, "catnet-20260102-030405.json")
 	wantText(t, m, "Exported 4 hosts to")
 
-	data, err := os.ReadFile(path) // #nosec G304 -- test directory
+	data, err := fs.ReadFile(os.DirFS(m.exportDir), filepath.Base(path))
 	if err != nil {
 		t.Fatal(err)
 	}
