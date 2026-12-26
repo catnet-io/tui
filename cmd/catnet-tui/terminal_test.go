@@ -52,6 +52,8 @@ func TestInATerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	// The command is this test binary, without outside input.
+	// nosemgrep: go_subproc_rule-subproc, go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.CommandContext(ctx, executable, "-p", port, "127.0.0.1") // #nosec G204 -- this test binary
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), runMainEnv+"=1", "TERM=xterm-256color")
