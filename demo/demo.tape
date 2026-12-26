@@ -10,7 +10,8 @@
 #   PATH="/folder/with/catnet-tui:$PATH" vhs demo/demo.tape
 #   ../site/scripts/samples/lab.sh down
 #
-# Use the published catnet-tui, because README.md describes that version.
+# This script is for the interface after 0.2.0. Use the published catnet-tui, because README.md
+# describes that version.
 # Run it by hand, not in CI, and check demo/demo.gif before you commit it.
 
 Output demo/demo.gif
@@ -39,7 +40,7 @@ Sleep 1s
 Type "192.168.10.0/27"
 Sleep 300ms
 Enter
-Wait+Screen@30s /Scan completed/
+Wait+Screen@30s /Done/
 Sleep 1500ms
 
 # Move between hosts.
@@ -48,10 +49,10 @@ Sleep 500ms
 Up@300ms 3
 Sleep 1s
 
-# Table only, map only, then both again.
-Type "t"
-Sleep 1500ms
-Type "t"
-Sleep 2500ms
-Type "t"
+# Group by service, open one, and go back.
+Tab
 Sleep 2s
+Enter
+Sleep 2s
+Escape
+Sleep 1500ms
