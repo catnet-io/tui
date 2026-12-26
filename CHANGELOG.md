@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING CHANGE**: `e` asks for JSON or CSV and always writes a new file, `catnet-<date>-<time>`, instead of replacing `catnet_export.json`. The content now has the format of `catnet scan --format json`.
 - Redesigned the interface. It uses the whole terminal and leaves the previous content in place when it closes.
 - Stopping a scan keeps the hosts found so far, and `esc` no longer closes the program from the results.
-- Hosts that ignore pings are found too, with `engine` 0.8.0-rc.2.
+- Hosts that ignore pings are found too, with `engine` 0.8.0-rc.3.
 - Updated Bubble Tea, Bubbles, and Lip Gloss to version 2.
 - CI: jobs run with the minimum token permissions, tools are pinned to exact versions, and unformatted code or a drop below the minimum test coverage fails the build.
 - Releases: a tag is refused when it is not SemVer, is not on `main`, or has no changelog section. Release candidates are marked as pre-releases.

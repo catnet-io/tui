@@ -1,12 +1,14 @@
 package ui
 
 import (
+	"context"
 	"net"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/catnet-io/engine/pkg/events"
+	"github.com/catnet-io/engine/pkg/profile"
 	"github.com/catnet-io/engine/pkg/results"
 )
 
@@ -147,6 +149,35 @@ func TestScanWarning(t *testing.T) {
 	msg, ok := r.next().(warningMsg)
 	if !ok || msg.text != "adjusted" {
 		t.Errorf("got %#v", msg)
+	}
+}
+
+// After a stop, the engine drops the results that it cannot hand over at once.
+func TestStopKeepsResultsAlreadyFound(t *testing.T) {
+	const found = 600
+	sent := make(chan struct{})
+	r := startScan(func(ctx context.Context, _ []string, _ profile.ScanProfile, ch chan<- events.Event) error {
+		<-ctx.Done()
+		defer close(sent)
+		for range found {
+			select {
+			case ch <- events.Event{Type: events.HostDiscovered, Data: events.HostDiscoveredData{Host: lab[0]}}:
+			default:
+			}
+		}
+		return ctx.Err()
+	}, nil, nil)
+	r.cancel()
+	<-sent
+	got := 0
+	for {
+		if _, ok := r.next().(hostMsg); !ok {
+			break
+		}
+		got++
+	}
+	if got != found {
+		t.Errorf("got %d of %d results", got, found)
 	}
 }
 

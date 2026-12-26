@@ -14,6 +14,10 @@ import (
 // progressInterval limits redraws: large networks report progress thousands of times.
 const progressInterval = 50 * time.Millisecond
 
+// eventBuffer holds what the engine still has to deliver when a scan stops: its queue of 512
+// events and the ones of its workers. Without room for them, the engine would drop results.
+const eventBuffer = 1024
+
 // scanFunc runs a scan and sends its events, as scan.Engine.ScanStream does.
 type scanFunc func(ctx context.Context, ips []string, cfg profile.ScanProfile, ch chan<- events.Event) error
 
@@ -54,7 +58,7 @@ type (
 
 func startScan(run scanFunc, ips []string, ports []int) *scanRun {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &scanRun{cancel: cancel, events: make(chan events.Event), result: make(chan error, 1)}
+	r := &scanRun{cancel: cancel, events: make(chan events.Event, eventBuffer), result: make(chan error, 1)}
 	cfg := profile.DefaultProfile()
 	cfg.DefaultPorts = ports
 	go func() {
