@@ -29,15 +29,21 @@ Do not add features beyond this list until the MVP checklist is complete.
 
 ---
 
-## Architecture (target — to be built)
+## Architecture
 
 ```
 cmd/catnet-tui/
   └── main.go
 internal/ui/
-  ├── model.go        ← Bubble Tea model: Init(), Update(), View()
+  ├── model.go        ← state, Init(), Update() and keys
+  ├── view.go         ← View(): header, lists, details, keys and help
+  ├── form.go         ← start screen: target and ports
+  ├── hosts.go        ← hosts for display: filter, sorting, grouping by service
+  ├── services.go     ← port choices, service names and sensitive services
+  ├── targets.go      ← target input and local networks
   ├── scan.go         ← integration with pkg/scan.Engine via channel
-  └── styles.go       ← lipgloss style definitions
+  ├── export.go       ← JSON and CSV files
+  └── styles.go       ← colors and line layout
 ```
 
 ### Engine API to use
@@ -53,34 +59,13 @@ scan.Engine.ScanStream(ctx, ips, profile, eventChan)
   → model.View() re-renders with new state
 ```
 
-### Bubble Tea pattern for scan events
+### Rules of the interface
 
-```go
-// internal/ui/scan.go
-type hostDiscoveredMsg results.HostResult
-type scanProgressMsg float64
-type scanDoneMsg struct{ err error }
-
-func listenForEvents(ch <-chan events.Event) tea.Cmd {
-    return func() tea.Msg {
-        ev, ok := <-ch
-        if !ok {
-            return scanDoneMsg{}
-        }
-        switch ev.Type {
-        case events.HostDiscovered:
-            data := ev.Data.(events.HostDiscoveredData)
-            return hostDiscoveredMsg(data.Host)
-        case events.ScanProgress:
-            data := ev.Data.(events.ProgressData)
-            return scanProgressMsg(data.Ratio)
-        case events.ScanCompleted:
-            return scanDoneMsg{}
-        }
-        return nil
-    }
-}
-```
+- `scanRun.next` waits for one event. Call it again after each message until `doneMsg`, or the scan blocks.
+- Messages carry their `scanRun`. Ignore those of a replaced scan, but keep draining it.
+- Each color has one meaning, listed in `styles.go`, and never carries information alone.
+- "Sensitive" marks exposure worth checking. Never present it as a vulnerability.
+- Every screen fills the terminal exactly. `TestScreensFitTheTerminal` checks several sizes.
 
 ---
 

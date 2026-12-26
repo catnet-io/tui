@@ -1,610 +1,547 @@
+// Package ui is the terminal interface of CatNet, built with Bubble Tea.
 package ui
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
-	"os"
+	"math"
+	"slices"
 	"strings"
+	"time"
 
-	"github.com/catnet-io/engine/pkg/events"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 	"github.com/catnet-io/engine/pkg/results"
-	"github.com/catnet-io/engine/pkg/scan"
-
-	"github.com/charmbracelet/bubbles/help"
-	"github.com/charmbracelet/bubbles/key"
-	"github.com/charmbracelet/bubbles/progress"
-	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
 )
 
-type sessionState int
+type screen int
 
 const (
-	stateInput sessionState = iota
-	stateScanning
-	stateResults
+	screenForm screen = iota
+	screenResults
+	screenDetails
 )
 
-type viewMode int
+type tab int
 
 const (
-	viewBoth viewMode = iota
-	viewTable
-	viewMap
+	tabHosts tab = iota
+	tabServices
 )
 
-type keyMap struct {
-	Up        key.Binding
-	Down      key.Binding
-	Filter    key.Binding
-	ToggleMap key.Binding
-	Export    key.Binding
-	NewScan   key.Binding
-	Help      key.Binding
-	Quit      key.Binding
-	Esc       key.Binding
-	Enter     key.Binding
+type prompt int
+
+const (
+	promptNone prompt = iota
+	promptExport
+	promptQuit
+)
+
+type scanStatus int
+
+const (
+	scanNone scanStatus = iota
+	scanRunning
+	scanStopping
+	scanStopped
+	scanFailed
+	scanDone
+)
+
+// Options are the choices made on the command line.
+type Options struct {
+	Target string // starts the scan at once when not empty
+	Ports  string // same syntax as the custom ports field
 }
 
-func defaultKeyMap() keyMap {
-	return keyMap{
-		Up: key.NewBinding(
-			key.WithKeys("up", "k"),
-			key.WithHelp("↑/k", "select host"),
-		),
-		Down: key.NewBinding(
-			key.WithKeys("down", "j"),
-			key.WithHelp("↓/j", "select host"),
-		),
-		Filter: key.NewBinding(
-			key.WithKeys("/"),
-			key.WithHelp("/", "filter"),
-		),
-		ToggleMap: key.NewBinding(
-			key.WithKeys("t", "m"),
-			key.WithHelp("t", "toggle map"),
-		),
-		Export: key.NewBinding(
-			key.WithKeys("e"),
-			key.WithHelp("e", "export"),
-		),
-		NewScan: key.NewBinding(
-			key.WithKeys("q"),
-			key.WithHelp("q", "new scan"),
-		),
-		Help: key.NewBinding(
-			key.WithKeys("?"),
-			key.WithHelp("?", "help"),
-		),
-		Quit: key.NewBinding(
-			key.WithKeys("ctrl+c"),
-			key.WithHelp("ctrl+c", "quit"),
-		),
-		Esc: key.NewBinding(
-			key.WithKeys("esc"),
-			key.WithHelp("esc", "exit"),
-		),
-		Enter: key.NewBinding(
-			key.WithKeys("enter"),
-			key.WithHelp("enter", "start scan"),
-		),
-	}
-}
-
-func (k keyMap) ShortHelpInput() []key.Binding {
-	return []key.Binding{k.Enter, k.Help, k.Esc}
-}
-
-func (k keyMap) ShortHelpScanning() []key.Binding {
-	return []key.Binding{k.Esc, k.Help, k.Quit}
-}
-
-func (k keyMap) ShortHelpResults() []key.Binding {
-	return []key.Binding{k.Up, k.Filter, k.ToggleMap, k.Export, k.NewScan, k.Help, k.Esc}
-}
-
-// Model represents the Bubble Tea model for the CatNet TUI.
+// Model is the state of the interface. The fields of the last scan stay valid after it ends.
 type Model struct {
-	state         sessionState
-	viewMode      viewMode
-	textInput     textinput.Model
-	filterInput   textinput.Model
-	isFiltering   bool
+	// Dependencies, replaced in tests.
+	scan      scanFunc
+	now       func() time.Time
+	exportDir string
+
+	theme         theme
+	width, height int
+	screen        screen
 	showHelp      bool
-	helpModel     help.Model
-	progressBar   progress.Model
-	viewport      viewport.Model
-	viewportReady bool
-	width         int
-	height        int
-	progress      float64
-	devices       []results.HostResult
-	selectedIdx   int
-	errorMsg      string
-	targetRange   string
-	logMsgs       []string
+	form          form
+	autoStart     bool
 
-	engine    *scan.Engine
-	cancelFn  context.CancelFunc
-	eventChan chan events.Event
+	run        *scanRun
+	status     scanStatus
+	scanTarget string
+	scanIPs    []string
+	scanPorts  []int
+	started    time.Time
+	ended      time.Time
+	progress   float64
+	scanErr    string
+	saved      bool // every host of this scan is in an exported file
+
+	hosts        []host // sorted by order
+	order        sortOrder
+	tab          tab
+	selectedIP   string // empty selects the first row
+	selectedPort int
+	scroll       int // lines hidden at the top of the details
+	filter       textinput.Model
+	filtering    bool
+	prompt       prompt
+
+	notice      string
+	noticeError bool
 }
 
-// InitialModel returns a new Model initialized for starting the TUI.
-func InitialModel() Model {
-	return NewModel(scan.NewEngine())
-}
-
-// NewModel creates a new Model with the provided scan Engine instance.
-func NewModel(engine *scan.Engine) Model {
-	ti := textinput.New()
-	ti.Placeholder = "auto (or e.g. 192.168.1.1-254)"
-	ti.Focus()
-	ti.CharLimit = 156
-	ti.Width = 30
-
-	fi := textinput.New()
-	fi.Prompt = "/ "
-	fi.Placeholder = "filter (IP, hostname, MAC)..."
-	fi.CharLimit = 64
-	fi.Width = 30
-
-	pg := progress.New(progress.WithDefaultGradient())
-	h := help.New()
-
-	return Model{
-		state:       stateInput,
-		textInput:   ti,
-		filterInput: fi,
-		progressBar: pg,
-		helpModel:   h,
-		engine:      engine,
+// New returns the interface, ready to run.
+func New(opts Options) (Model, error) {
+	filter := textinput.New()
+	filter.Prompt = ""
+	filter.Placeholder = "name, address, vendor, service, port:445 or ! for sensitive"
+	m := Model{
+		scan:      engineScan,
+		now:       time.Now,
+		exportDir: ".",
+		form:      newForm(),
+		filter:    filter,
+		autoStart: opts.Target != "",
 	}
-}
-
-func (m Model) Init() tea.Cmd {
-	return textinput.Blink
-}
-
-func (m Model) exportResults() error {
-	data, err := json.MarshalIndent(m.devices, "", "  ")
-	if err != nil {
-		return err
+	m.form.target.SetValue(opts.Target)
+	m.form.focus(fieldTarget)
+	m.setTheme(true)
+	if opts.Ports != "" {
+		if _, err := parsePorts(opts.Ports); err != nil {
+			return m, err
+		}
+		m.form.choice = portsCustom
+		m.form.custom.SetValue(opts.Ports)
 	}
-	return os.WriteFile("catnet_export.json", data, 0600)
-}
-
-func (m Model) filteredDevices() []results.HostResult {
-	query := strings.ToLower(strings.TrimSpace(m.filterInput.Value()))
-	if query == "" {
-		return m.devices
-	}
-	var res []results.HostResult
-	for _, dev := range m.devices {
-		if strings.Contains(strings.ToLower(dev.IP), query) ||
-			strings.Contains(strings.ToLower(dev.Hostname), query) ||
-			strings.Contains(strings.ToLower(dev.MAC), query) {
-			res = append(res, dev)
+	if m.autoStart {
+		if _, err := parseTargets(opts.Target); err != nil {
+			return m, err
 		}
 	}
-	return res
-}
-
-func (m *Model) updateViewportContent() {
-	if m.width <= 0 || m.height <= 0 {
-		return
-	}
-	vpHeight := m.height - 14
-	devices := m.filteredDevices()
-	if m.state == stateResults {
-		vpHeight = m.height - 7
-		if m.viewMode == viewBoth {
-			tableLines := len(devices) + 3
-			if m.isFiltering || m.filterInput.Value() != "" {
-				tableLines += 2
-			}
-			vpHeight = m.height - 7 - tableLines
-		}
-	}
-	if vpHeight < 4 {
-		vpHeight = 4
-	}
-
-	if !m.viewportReady {
-		m.viewport = viewport.New(m.width, vpHeight)
-		m.viewportReady = true
-	} else {
-		m.viewport.Width = m.width
-		m.viewport.Height = vpHeight
-	}
-
-	if m.state == stateResults {
-		mapContent := RenderNetworkMap(devices, m.targetRange, m.selectedIdx, m.width)
-		m.viewport.SetContent(mapContent)
-	}
-}
-
-func (m Model) renderHelpModal() string {
-	var b strings.Builder
-	b.WriteString(titleStyle.Render("⚡ KEYBOARD SHORTCUTS HELP ⚡"))
-	b.WriteString("\n\n")
-
-	switch m.state {
-	case stateInput:
-		b.WriteString(cyanText.Render("Target Input Mode:\n"))
-		b.WriteString("  [ENTER]      Start scanning target range\n")
-		b.WriteString("  [?]          Toggle help overlay\n")
-		b.WriteString("  [ESC/CTRL+C] Quit application\n")
-	case stateScanning:
-		b.WriteString(cyanText.Render("Scanning Mode:\n"))
-		b.WriteString("  [ESC / q]    Abort active scan\n")
-		b.WriteString("  [?]          Toggle help overlay\n")
-		b.WriteString("  [CTRL+C]     Quit application\n")
-	case stateResults:
-		b.WriteString(cyanText.Render("Scan Results Navigation:\n"))
-		b.WriteString("  [↑/↓] or [k/j]  Select host in table\n")
-		b.WriteString("  [/]             Filter hosts by IP, Hostname, or MAC\n")
-		b.WriteString("  [t] or [m]      Toggle view mode (Table / Map / Both)\n")
-		b.WriteString("  [e]             Export results to catnet_export.json\n")
-		b.WriteString("  [q]             New scan\n")
-		b.WriteString("  [?]             Toggle help overlay\n")
-		b.WriteString("  [ESC]           Clear filter / Exit\n")
-		b.WriteString("  [CTRL+C]        Quit application\n")
-	}
-
-	b.WriteString("\n")
-	b.WriteString(greyText.Render("Press [ESC] or [?] to close help"))
-
-	return helpModalStyle.Render(b.String()) + "\n"
-}
-
-func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	var cmd tea.Cmd
-
-	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
-		if msg.Width > 20 {
-			m.progressBar.Width = msg.Width - 20
-		}
-		m.updateViewportContent()
-
-	case tea.KeyMsg:
-		if m.showHelp {
-			if msg.String() == "esc" || msg.String() == "?" {
-				m.showHelp = false
-				return m, nil
-			}
-			return m, nil
-		}
-
-		switch msg.String() {
-		case "?":
-			if !m.isFiltering {
-				m.showHelp = true
-				return m, nil
-			}
-
-		case "ctrl+c":
-			if m.state == stateScanning && m.cancelFn != nil {
-				m.cancelFn()
-				m.cancelFn = nil
-			}
-			return m, tea.Quit
-
-		case "esc":
-			if m.isFiltering {
-				m.isFiltering = false
-				m.filterInput.SetValue("")
-				m.filterInput.Blur()
-				m.selectedIdx = 0
-				m.updateViewportContent()
-				return m, nil
-			}
-			if m.state == stateResults && m.filterInput.Value() != "" {
-				m.filterInput.SetValue("")
-				m.selectedIdx = 0
-				m.updateViewportContent()
-				return m, nil
-			}
-			if m.state == stateScanning {
-				if m.cancelFn != nil {
-					m.cancelFn()
-					m.cancelFn = nil
-				}
-				m.state = stateInput
-				m.textInput.Focus()
-				return m, nil
-			}
-			return m, tea.Quit
-
-		case "/":
-			if m.state == stateResults && !m.isFiltering {
-				m.isFiltering = true
-				m.filterInput.Focus()
-				return m, textinput.Blink
-			}
-
-		case "q":
-			if m.state == stateScanning {
-				if m.cancelFn != nil {
-					m.cancelFn()
-					m.cancelFn = nil
-				}
-				m.state = stateInput
-				m.textInput.Focus()
-				return m, nil
-			}
-			if m.state == stateResults && !m.isFiltering {
-				m.state = stateInput
-				m.devices = nil
-				m.progress = 0
-				m.logMsgs = nil
-				m.filterInput.SetValue("")
-				m.isFiltering = false
-				m.textInput.Focus()
-				return m, nil
-			}
-
-		case "enter":
-			if m.isFiltering {
-				m.isFiltering = false
-				m.filterInput.Blur()
-				return m, nil
-			}
-			if m.state == stateInput {
-				m.targetRange = strings.ToLower(strings.TrimSpace(m.textInput.Value()))
-				if m.targetRange == "" {
-					m.targetRange = "auto"
-				}
-				m.state = stateScanning
-				m.progress = 0
-				m.devices = nil
-				m.errorMsg = ""
-				m.logMsgs = []string{"Initializing scan..."}
-				return m, m.startScan()
-			}
-
-		case "up", "k":
-			if m.state == stateResults && !m.isFiltering {
-				devs := m.filteredDevices()
-				if len(devs) > 0 && m.selectedIdx > 0 {
-					m.selectedIdx--
-					m.updateViewportContent()
-				}
-			}
-
-		case "down", "j":
-			if m.state == stateResults && !m.isFiltering {
-				devs := m.filteredDevices()
-				if len(devs) > 0 && m.selectedIdx < len(devs)-1 {
-					m.selectedIdx++
-					m.updateViewportContent()
-				}
-			}
-
-		case "e":
-			if m.state == stateResults && !m.isFiltering && len(m.devices) > 0 {
-				err := m.exportResults()
-				if err != nil {
-					m.logMsgs = append(m.logMsgs, fmt.Sprintf("Export error: %v", err))
-				} else {
-					m.logMsgs = append(m.logMsgs, "Exported to catnet_export.json")
-				}
-			}
-
-		case "t", "m":
-			if m.state == stateResults && !m.isFiltering {
-				m.viewMode = (m.viewMode + 1) % 3
-				m.updateViewportContent()
-			}
-		}
-
-		if m.isFiltering {
-			m.filterInput, cmd = m.filterInput.Update(msg)
-			devs := m.filteredDevices()
-			if m.selectedIdx >= len(devs) && len(devs) > 0 {
-				m.selectedIdx = len(devs) - 1
-			} else if len(devs) == 0 {
-				m.selectedIdx = 0
-			}
-			m.updateViewportContent()
-			return m, cmd
-		}
-
-	case hostDiscoveredMsg:
-		if msg.Alive {
-			m.devices = append(m.devices, results.HostResult(msg))
-			m.logMsgs = append(m.logMsgs, fmt.Sprintf("Host: %s (%s)", msg.IP, msg.Hostname))
-			m.updateViewportContent()
-		}
-		return m, listenForEvents(m.eventChan)
-
-	case scanProgressMsg:
-		m.progress = float64(msg)
-		return m, listenForEvents(m.eventChan)
-
-	case scanDoneMsg:
-		if m.state == stateScanning {
-			m.state = stateResults
-			if msg.err != nil {
-				m.errorMsg = msg.err.Error()
-				m.logMsgs = append(m.logMsgs, fmt.Sprintf("Scan error: %v", msg.err))
-			}
-			m.updateViewportContent()
-		}
-		return m, nil
-	}
-
-	if m.state == stateInput {
-		m.textInput, cmd = m.textInput.Update(msg)
-		return m, cmd
-	}
-
-	if m.state == stateResults && m.viewportReady {
-		var vpCmd tea.Cmd
-		m.viewport, vpCmd = m.viewport.Update(msg)
-		return m, tea.Batch(cmd, vpCmd)
-	}
-
 	return m, nil
 }
 
-func (m Model) View() string {
-	var s strings.Builder
+type startMsg struct{}
 
-	// Title Banner
-	s.WriteString(titleStyle.Render("⚡ CATNET TERMINAL SCANNER ⚡"))
-	s.WriteString("\n\n")
-
-	if m.showHelp {
-		s.WriteString(m.renderHelpModal())
-		return s.String()
+// Init asks for the terminal background, to choose the colors, and starts the scan given on the
+// command line.
+func (m Model) Init() tea.Cmd {
+	cmds := []tea.Cmd{tea.RequestBackgroundColor, textinput.Blink}
+	if m.autoStart {
+		cmds = append(cmds, func() tea.Msg { return startMsg{} })
 	}
+	return tea.Batch(cmds...)
+}
 
-	switch m.state {
-	case stateInput:
-		s.WriteString(greyText.Render("Enter IP range, CIDR, or 'auto' to scan (default: auto):"))
-		s.WriteString("\n\n")
-		s.WriteString(m.textInput.View())
-		s.WriteString("\n\n")
+func (m *Model) setTheme(dark bool) {
+	m.theme = newTheme(dark)
+	m.form.setTheme(m.theme)
+	setInputTheme(&m.filter, m.theme)
+}
 
-	case stateScanning:
-		s.WriteString(cyanText.Render(fmt.Sprintf("Scanning: %s", m.targetRange)))
-		s.WriteString("\n\n")
+// Update handles one event.
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		return m, nil
+	case tea.BackgroundColorMsg:
+		m.setTheme(msg.IsDark())
+		return m, nil
+	case startMsg:
+		return m.submitForm()
+	case hostMsg, progressMsg, warningMsg, doneMsg, tickMsg:
+		return m.updateScan(msg)
+	case exportedMsg:
+		return m.exported(msg), nil
+	case tea.KeyPressMsg:
+		return m.updateKey(msg)
+	}
+	return m.updateInputs(msg)
+}
 
-		// Progress bar
-		s.WriteString(m.progressBar.ViewAs(m.progress))
-		s.WriteString(fmt.Sprintf("  %.0f%%", m.progress*100))
-		s.WriteString("\n\n")
+// updateInputs passes pasted text and cursor blinking to the field in use.
+func (m Model) updateInputs(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmd tea.Cmd
+	switch {
+	case m.showHelp:
+	case m.screen == screenForm:
+		m.form, cmd = m.form.update(msg)
+	case m.filtering:
+		m.filter, cmd = m.filter.Update(msg)
+	}
+	return m, cmd
+}
 
-		// Display last 5 logs
-		s.WriteString(greyText.Render("Live Logs:"))
-		s.WriteString("\n")
-		logStart := len(m.logMsgs) - 5
-		if logStart < 0 {
-			logStart = 0
+// Scan
+
+func (m Model) submitForm() (tea.Model, tea.Cmd) {
+	ports, err := m.form.ports()
+	if err != nil {
+		m.form.err = err.Error()
+		return m, m.form.focus(fieldPorts)
+	}
+	ips, err := parseTargets(m.form.target.Value())
+	if err != nil {
+		m.form.err = err.Error()
+		return m, m.form.focus(fieldTarget)
+	}
+	m.scanTarget = strings.Join(splitList(m.form.target.Value()), ", ")
+	if m.scanTarget == "" || strings.EqualFold(m.scanTarget, autoTarget) {
+		var names []string
+		for _, n := range m.form.networks {
+			names = append(names, n.cidr)
 		}
-		for i := logStart; i < len(m.logMsgs); i++ {
-			s.WriteString(fmt.Sprintf("  %s\n", m.logMsgs[i]))
+		m.scanTarget = strings.Join(names, ", ")
+	}
+	m.scanIPs, m.scanPorts = ips, ports
+	m.filter.SetValue("")
+	m.tab = tabHosts
+	m.order = sortAddress
+	m.selectedIP, m.selectedPort = "", 0
+	return m.beginScan()
+}
+
+// beginScan scans the current targets, replacing the previous results.
+func (m Model) beginScan() (tea.Model, tea.Cmd) {
+	m.cancelScan()
+	m.run = startScan(m.scan, m.scanIPs, m.scanPorts)
+	m.status = scanRunning
+	m.started, m.ended = m.now(), time.Time{}
+	m.progress, m.scanErr, m.saved = 0, "", false
+	m.hosts = nil
+	m.screen = screenResults
+	m.notice = ""
+	return m, tea.Batch(m.run.next, m.run.tick())
+}
+
+func (m Model) scanning() bool {
+	return m.status == scanRunning || m.status == scanStopping
+}
+
+func (m Model) cancelScan() {
+	if m.run != nil {
+		m.run.cancel()
+	}
+}
+
+func (m Model) updateScan(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case hostMsg:
+		if msg.run == m.run {
+			m.hosts = append(slices.Clone(m.hosts), newHost(msg.host))
+			sortHosts(m.hosts, m.order)
+			m.saved = false
 		}
-		s.WriteString("\n")
-
-	case stateResults:
-		s.WriteString(greenText.Render(fmt.Sprintf("Scan completed for: %s", m.targetRange)))
-		s.WriteString("\n\n")
-
-		if m.errorMsg != "" {
-			s.WriteString(redText.Render(fmt.Sprintf("Scan Error: %s", m.errorMsg)))
-			s.WriteString("\n\n")
+		return m, msg.run.next
+	case progressMsg:
+		if msg.run == m.run {
+			m.progress = max(m.progress, msg.ratio)
 		}
-
-		if m.isFiltering || m.filterInput.Value() != "" {
-			s.WriteString(filterBoxStyle.Render(fmt.Sprintf("Filter: %s", m.filterInput.View())))
-			s.WriteString("\n\n")
+		return m, msg.run.next
+	case warningMsg:
+		if msg.run == m.run {
+			m.say(msg.text)
 		}
+		return m, msg.run.next
+	case tickMsg:
+		if msg.run == m.run && m.scanning() {
+			return m, m.run.tick()
+		}
+	case doneMsg:
+		if msg.run != m.run {
+			break
+		}
+		m.ended = m.now()
+		switch {
+		case m.status == scanStopping:
+			m.status = scanStopped
+		case msg.err != nil:
+			m.status = scanFailed
+			m.scanErr = printable(msg.err.Error())
+		default:
+			m.status = scanDone
+			m.progress = 1
+		}
+	}
+	return m, nil
+}
 
-		devices := m.filteredDevices()
+func (m *Model) say(text string) {
+	m.notice, m.noticeError = printable(text), false
+}
 
-		if len(m.devices) == 0 {
-			s.WriteString(redText.Render("No active hosts discovered."))
-			s.WriteString("\n\n")
-		} else if len(devices) == 0 {
-			s.WriteString(redText.Render(fmt.Sprintf("No active hosts matching filter '%s'.", m.filterInput.Value())))
-			s.WriteString("\n\n")
+func (m *Model) sayError(text string) {
+	m.notice, m.noticeError = printable(text), true
+}
+
+// Selection
+
+func (m Model) visibleHosts() []host {
+	query := m.filter.Value()
+	if strings.TrimSpace(query) == "" {
+		return m.hosts
+	}
+	var out []host
+	for _, h := range m.hosts {
+		if h.matches(query) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func (m Model) visibleServices() []service {
+	return groupServices(m.visibleHosts())
+}
+
+func hostIndex(hosts []host, ip string) int {
+	return max(0, slices.IndexFunc(hosts, func(h host) bool { return h.ip == ip }))
+}
+
+func serviceIndex(services []service, port int) int {
+	return max(0, slices.IndexFunc(services, func(s service) bool { return s.port == port }))
+}
+
+// move changes the selected row. Selection follows the host or service, not the position, so new
+// results do not change it.
+func (m *Model) move(delta int) {
+	m.scroll = 0
+	step := func(index, length int) int { return min(max(index+delta, 0), length-1) }
+	if m.tab == tabServices {
+		if s := m.visibleServices(); len(s) > 0 {
+			m.selectedPort = s[step(serviceIndex(s, m.selectedPort), len(s))].port
+		}
+		return
+	}
+	if h := m.visibleHosts(); len(h) > 0 {
+		m.selectedIP = h[step(hostIndex(h, m.selectedIP), len(h))].ip
+	}
+}
+
+// Keys
+
+func (m Model) updateKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	k := key.String()
+	if k == "ctrl+c" {
+		return m.quit()
+	}
+	m.notice = ""
+	switch {
+	case m.showHelp:
+		switch k {
+		case "esc", "?", "q":
+			m.showHelp = false
+			m.scroll = 0
+		case "up", "k":
+			m.scroll = max(0, m.scroll-1)
+		case "down", "j":
+			m.scroll = min(m.scroll+1, max(0, len(m.helpLines())-(m.height-4)))
+		}
+		return m, nil
+	case m.prompt != promptNone:
+		return m.updatePrompt(k)
+	case m.filtering:
+		return m.updateFilter(key)
+	case k == "?":
+		m.showHelp = true
+		m.scroll = 0
+		return m, nil
+	case m.screen == screenForm:
+		return m.updateFormKey(key)
+	}
+	return m.updateResultsKey(k)
+}
+
+func (m Model) quit() (tea.Model, tea.Cmd) {
+	m.cancelScan()
+	return m, tea.Quit
+}
+
+func (m Model) updateFormKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch key.String() {
+	case "enter":
+		return m.submitForm()
+	case "esc":
+		if m.status == scanNone {
+			return m.quit()
+		}
+		m.form.err = ""
+		m.screen = screenResults
+		return m, nil
+	}
+	return m.updateInputs(key)
+}
+
+func (m Model) updateFilter(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch key.String() {
+	case "esc":
+		m.filter.SetValue("")
+		fallthrough
+	case "enter":
+		m.filtering = false
+		m.filter.Blur()
+		return m, nil
+	case "up", "down":
+		m.move(map[string]int{"up": -1, "down": 1}[key.String()])
+		return m, nil
+	}
+	return m.updateInputs(key)
+}
+
+func (m Model) updatePrompt(k string) (tea.Model, tea.Cmd) {
+	asked := m.prompt
+	m.prompt = promptNone
+	switch {
+	case asked == promptQuit && k == "y":
+		return m.quit()
+	case asked == promptExport && k == "j":
+		return m, m.export("json")
+	case asked == promptExport && k == "c":
+		return m, m.export("csv")
+	}
+	return m, nil
+}
+
+func (m Model) updateResultsKey(k string) (tea.Model, tea.Cmd) {
+	switch k {
+	case "up", "k":
+		m.move(-1)
+	case "down", "j":
+		m.move(1)
+	case "home", "g":
+		m.move(-len(m.hosts) - maxPort)
+	case "end", "G":
+		m.move(len(m.hosts) + maxPort)
+	case "pgup", "pgdown":
+		page := max(1, m.bodyHeight()-1)
+		if k == "pgup" {
+			page = -page
+		}
+		if m.screen == screenDetails {
+			m.scroll = min(max(0, m.scroll+page), max(0, len(m.details(m.width-2))-m.bodyHeight()))
 		} else {
-			if m.viewMode == viewBoth || m.viewMode == viewTable {
-				showExtended := m.width >= 90
-				if showExtended {
-					s.WriteString(headerStyle.Render(fmt.Sprintf("  %-16s %-18s %-18s %-12s %-14s %-12s %-12s",
-						"IP Address", "Hostname", "MAC", "OS", "Vendor", "DeviceType", "Ports")))
-				} else {
-					s.WriteString(headerStyle.Render(fmt.Sprintf("  %-16s %-25s %-20s %-15s",
-						"IP Address", "Hostname", "MAC", "Ports")))
-				}
-				s.WriteString("\n")
-
-				for i, dev := range devices {
-					portsStr := ""
-					if len(dev.OpenPorts) > 0 {
-						var ports []string
-						for _, p := range dev.OpenPorts {
-							ports = append(ports, fmt.Sprintf("%d", p))
-						}
-						portsStr = strings.Join(ports, ",")
-					} else {
-						portsStr = "None"
-					}
-
-					info := dev.ToDeviceInfo()
-					osVal := info.OS
-					if osVal == "" {
-						osVal = "-"
-					}
-					vendorVal := info.Vendor
-					if vendorVal == "" {
-						vendorVal = "-"
-					}
-					devTypeVal := info.DeviceType
-					if devTypeVal == "" {
-						devTypeVal = "-"
-					}
-
-					var rowContent string
-					if showExtended {
-						rowContent = fmt.Sprintf("  %-16s %-18s %-18s %-12s %-14s %-12s %-12s",
-							dev.IP, truncate(dev.Hostname, 16), dev.MAC, truncate(osVal, 10), truncate(vendorVal, 12), truncate(devTypeVal, 10), truncate(portsStr, 10))
-					} else {
-						rowContent = fmt.Sprintf("  %-16s %-25s %-20s %-15s",
-							dev.IP, truncate(dev.Hostname, 23), dev.MAC, truncate(portsStr, 14))
-					}
-
-					if i == m.selectedIdx {
-						s.WriteString(selectedRowStyle.Render(rowContent))
-					} else {
-						s.WriteString(normalRowStyle.Render(rowContent))
-					}
-					s.WriteString("\n")
-				}
-				s.WriteString("\n")
-			}
-
-			if m.viewMode == viewBoth || m.viewMode == viewMap {
-				if m.viewportReady && m.width > 0 && m.height > 0 {
-					s.WriteString(m.viewport.View())
-				} else {
-					mapContent := RenderNetworkMap(devices, m.targetRange, m.selectedIdx, m.width)
-					s.WriteString(mapContent)
-				}
-				s.WriteString("\n")
-			}
+			m.move(page)
 		}
-
-		if len(m.logMsgs) > 0 {
-			lastLog := m.logMsgs[len(m.logMsgs)-1]
-			if strings.HasPrefix(lastLog, "Exported to") {
-				s.WriteString(greenText.Render(fmt.Sprintf("✓ %s", lastLog)))
-				s.WriteString("\n\n")
-			} else if strings.HasPrefix(lastLog, "Export error:") {
-				s.WriteString(redText.Render(fmt.Sprintf("✗ %s", lastLog)))
-				s.WriteString("\n\n")
-			}
+	case "tab", "shift+tab":
+		if m.screen == screenResults {
+			m.tab = tabServices - m.tab
 		}
+	case "enter":
+		return m.open(), nil
+	case "esc":
+		return m.back(), nil
+	case "x":
+		m.stop()
+	case "/":
+		m.screen = screenResults
+		m.filtering = true
+		return m, m.filter.Focus()
+	case "s":
+		if m.tab == tabHosts {
+			m.order = (m.order + 1) % sortOrders
+			m.hosts = slices.Clone(m.hosts)
+			sortHosts(m.hosts, m.order)
+			m.say("Sorted by " + m.order.String())
+		}
+	case "y":
+		if h := m.visibleHosts(); m.tab == tabHosts && len(h) > 0 {
+			ip := h[hostIndex(h, m.selectedIP)].ip
+			m.say("Copied " + ip)
+			return m, tea.SetClipboard(ip)
+		}
+	case "e":
+		if len(m.visibleHosts()) > 0 {
+			m.prompt = promptExport
+		} else {
+			m.say("There are no hosts to export")
+		}
+	case "r":
+		if !m.scanning() {
+			return m.beginScan()
+		}
+	case "n":
+		m.screen = screenForm
+		return m, m.form.focus(fieldTarget)
+	case "q":
+		if len(m.hosts) > 0 && !m.saved {
+			m.prompt = promptQuit
+			return m, nil
+		}
+		return m.quit()
 	}
+	return m, nil
+}
 
-	km := defaultKeyMap()
-	var bindings []key.Binding
-	switch m.state {
-	case stateInput:
-		bindings = km.ShortHelpInput()
-	case stateScanning:
-		bindings = km.ShortHelpScanning()
-	case stateResults:
-		bindings = km.ShortHelpResults()
+// open shows the details of a host, or the hosts of a service.
+func (m Model) open() Model {
+	if m.screen == screenDetails || len(m.visibleHosts()) == 0 {
+		return m
 	}
-	s.WriteString(m.helpModel.ShortHelpView(bindings))
+	if m.tab == tabHosts {
+		m.screen = screenDetails
+		m.scroll = 0
+		return m
+	}
+	if s := m.visibleServices(); len(s) > 0 {
+		m.filter.SetValue(fmt.Sprintf("port:%d", s[serviceIndex(s, m.selectedPort)].port))
+		m.tab = tabHosts
+	}
+	return m
+}
 
-	return s.String()
+// back undoes one step: details, then the filter, then the scan. It never leaves the program.
+func (m Model) back() Model {
+	switch {
+	case m.screen == screenDetails:
+		m.screen = screenResults
+	case m.filter.Value() != "":
+		m.filter.SetValue("")
+	default:
+		m.stop()
+	}
+	return m
+}
+
+// stop ends the scan and keeps the hosts found so far.
+func (m *Model) stop() {
+	if m.status == scanRunning {
+		m.cancelScan()
+		m.status = scanStopping
+	}
+}
+
+// Export
+
+func (m Model) export(format string) tea.Cmd {
+	hosts := m.visibleHosts()
+	report := results.NewScanReport()
+	report.StartTime = m.started
+	report.EndTime = m.ended
+	if m.scanning() {
+		report.EndTime = m.now()
+	}
+	report.Total = int(math.Round(m.progress * float64(len(m.scanIPs))))
+	report.Alive = len(m.hosts)
+	for _, h := range hosts {
+		report.Devices = append(report.Devices, h.device())
+	}
+	return exportCmd(m.exportDir, format, report, m.status != scanDone, m.now(), exportedMsg{
+		run: m.run, hosts: len(hosts), all: len(hosts) == len(m.hosts),
+	})
+}
+
+func (m Model) exported(msg exportedMsg) Model {
+	if msg.err != nil {
+		m.sayError("Export failed: " + msg.err.Error())
+		return m
+	}
+	// Hosts found while the file was being written are not in it.
+	if msg.run == m.run && msg.all && msg.hosts == len(m.hosts) {
+		m.saved = true
+	}
+	m.say(fmt.Sprintf("Exported %s to %s", count(msg.hosts, "host", "hosts"), msg.path))
+	return m
 }

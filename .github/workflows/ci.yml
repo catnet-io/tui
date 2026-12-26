@@ -86,10 +86,47 @@ jobs:
             exit 1
           }
 
+  platforms:
+    name: Test (${{ matrix.os }})
+    # macOS machines are scarce, and GitHub cancels a job that waits too long for
+    # one. So do not repeat these tests on main or in the pull request from develop
+    # to main: the push to develop has already tested the same commit.
+    if: >-
+      github.ref != 'refs/heads/main' &&
+      !(github.base_ref == 'main' && github.head_ref == 'develop' &&
+        github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-latest (arm64) often has no free runner, and GitHub cancels the job.
+        os: [windows-latest, macos-15-intel]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.x"
+          cache: true
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      # Verbose, because the terminal test shows how the interface looks on each system.
+      - name: Test
+        run: go test -v ./cmd/... && go test ./...
+
   ci-ok:
     name: CI OK
     runs-on: ubuntu-latest
-    needs: [build]
+    needs: [build, platforms]
     if: always()
     steps:
       - name: Verify all CI jobs succeeded
@@ -101,6 +138,12 @@ jobs:
           RESULT="${{ needs.build.result }}"
           if [ "$RESULT" != "success" ]; then
             echo "ERROR: job 'build' finished as '$RESULT'"
+            exit 1
+          fi
+          PLATFORMS="${{ needs.platforms.result }}"
+          # Skipped only by the condition of that job, because it needs no other job.
+          if [ "$PLATFORMS" != "success" ] && [ "$PLATFORMS" != "skipped" ]; then
+            echo "ERROR: job 'platforms' finished as '$PLATFORMS'"
             exit 1
           fi
           echo "✓ All CI jobs passed"
